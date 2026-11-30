@@ -159,6 +159,8 @@ export async function POST(request: NextRequest) {
 
       if (order && order.status === "PENDING") {
         await prisma.$transaction(async (tx) => {
+          const claimed = await tx.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "CANCELLED", paymentStatus: "FAILED" } });
+          if (claimed.count !== 1) return;
           for (const item of order.items) {
             const inv = await tx.inventory.findUnique({
               where: { variantId: item.variantId },
