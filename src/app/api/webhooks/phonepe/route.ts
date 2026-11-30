@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
   }
 
   // 5. Idempotency guard: skip already-processed events.
-  const idempotencyKey = phonePeTxnId ?? merchantTxnId;
+  const idempotencyKey = `phonepe:${phonePeTxnId ?? merchantTxnId}:${code ?? 'UNKNOWN'}`;
   const existingLog = await prisma.webhookLog.findUnique({
     where: { eventId: idempotencyKey },
     select: { id: true },
@@ -108,7 +108,12 @@ export async function POST(request: NextRequest) {
       });
 
       if (order && order.status === "PENDING") {
+        if (event.data?.amount !== Math.round(Number(order.total) * 100)) {
+          return NextResponse.json({ ok: false, error: "Payment amount mismatch." }, { status: 400 });
+        }
         await prisma.$transaction(async (tx) => {
+          const claimed = await tx.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "CONFIRMED", paymentStatus: "PAID", paymentId: phonePeTxnId ?? merchantTxnId } });
+          if (claimed.count !== 1) return;
           for (const item of order.items) {
             const inv = await tx.inventory.findUnique({
               where: { variantId: item.variantId },
@@ -144,7 +149,7 @@ export async function POST(request: NextRequest) {
         });
 
         // Send confirmation emails after successful payment (fire-and-forget)
-        void sendWebhookOrderEmails(order.id);
+        await sendWebhookOrderEmails(order.id);
       }
     } else if (code === "PAYMENT_ERROR" || code === "PAYMENT_DECLINED") {
       const order = await prisma.order.findFirst({
