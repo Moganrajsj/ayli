@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { r2Request } from "@/lib/private-r2";
 import { revalidateAdmin } from "@/lib/admin-revision";
 
 export interface ReturnActionResult {
@@ -51,6 +52,14 @@ export async function createReturnRequest(input: {
   if (!input.videoUrl?.trim()) {
     return { ok: false, message: "An unboxing video is mandatory to submit a return request." };
   }
+
+  const prefix = "/api/return-video/" + encodeURIComponent(user.id) + "/";
+  const url = input.videoUrl.trim();
+  const videoId = url.slice(prefix.length);
+  if (!url.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(videoId)) return {ok:false,message:"Please upload your own return video."};
+  try {
+    if (!(await r2Request("HEAD",encodeURIComponent(user.id)+"/"+videoId)).ok) return {ok:false,message:"Video not found."};
+  } catch { return {ok:false,message:"Video storage unavailable."}; }
 
   // Check if a return request already exists for this order
   const existingReturn = await prisma.returnRequest.findFirst({
