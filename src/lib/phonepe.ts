@@ -129,8 +129,8 @@ export class PhonePeProvider implements PaymentProvider {
 
     if (!res.ok) return false;
 
-    const data = (await res.json()) as { code?: string };
-    return data?.code === "PAYMENT_SUCCESS";
+    const data = (await res.json()) as { code?: string; data?: { merchantTransactionId?: string; merchantId?: string; amount?: number } };
+    return data?.code === "PAYMENT_SUCCESS" && data.data?.merchantTransactionId === params.orderId && data.data?.merchantId === MERCHANT_ID && params.expectedAmount != null && data.data?.amount === Math.round(params.expectedAmount * 100);
   }
 
   /**
