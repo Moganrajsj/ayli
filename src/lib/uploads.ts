@@ -51,6 +51,10 @@ export async function saveUploadedImage(file: File): Promise<UploadedImage> {
     return { url, size: file.size };
   }
 
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Cloudinary storage is required in production.");
+  }
+
   // ── Local fallback for offline dev ──────────────────────────────────────
   await mkdir(UPLOADS_DIR, { recursive: true });
   const filename = `${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
