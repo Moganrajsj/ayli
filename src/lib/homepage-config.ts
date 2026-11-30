@@ -1,5 +1,5 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import bundledConfig from "@/config/homepage-sections.json";
+import type { Prisma } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import {
@@ -25,23 +25,11 @@ export interface HomepageConfig {
   sections: HomepageCategorySectionConfig[];
 }
 
-const CONFIG_PATH = path.join(
-  process.cwd(),
-  "src",
-  "config",
-  "homepage-sections.json"
-);
 
 export async function getHomepageConfig(): Promise<HomepageConfig> {
-  try {
-    const raw = await fs.readFile(CONFIG_PATH, "utf-8");
-    const data = JSON.parse(raw) as HomepageConfig;
-    if (data && Array.isArray(data.sections)) {
-      return data;
-    }
-  } catch {
-    // If file does not exist or parse error, build default fallback from database
-  }
+  const row = await prisma.storeSetting.findUnique({ where: { key: "homepage" } });
+  const data = (row?.value ?? bundledConfig) as unknown as HomepageConfig;
+  if (data && Array.isArray(data.sections)) return data;
 
   // Generate fallback from DB categories
   try {
@@ -72,7 +60,6 @@ export async function getHomepageConfig(): Promise<HomepageConfig> {
     );
 
     const config: HomepageConfig = { sections: defaultSections };
-    await saveHomepageConfig(config).catch(() => {});
     return config;
   } catch {
     return { sections: [] };
@@ -80,7 +67,8 @@ export async function getHomepageConfig(): Promise<HomepageConfig> {
 }
 
 export async function saveHomepageConfig(config: HomepageConfig): Promise<void> {
-  await fs.writeFile(CONFIG_PATH, JSON.stringify(config, null, 2), "utf-8");
+  const value = JSON.parse(JSON.stringify(config)) as Prisma.InputJsonValue;
+  await prisma.storeSetting.upsert({ where: { key: "homepage" }, create: { key: "homepage", value }, update: { value } });
 }
 
 export interface HomepageCategorySectionView {
