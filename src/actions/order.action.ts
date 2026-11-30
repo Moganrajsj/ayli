@@ -618,52 +618,34 @@ export async function cancelOrder(orderId: string): Promise<OrderActionResult> {
   }
 
   if (order.status === "CONFIRMED") {
-    // Restore stockQuantity back to inventory for cancelled confirmed orders
-    await prisma.$transaction(async (tx) => {
+    const paid = order.paymentStatus === "PAID";
+    const refundId = "REF-C-" + order.id.slice(0,30);
+    const claimed = await prisma.$transaction(async (tx) => {
+      const result = await tx.order.updateMany({
+        where: { id: order.id, status: "CONFIRMED", paymentStatus: order.paymentStatus },
+        data: { status: "CANCELLED", paymentStatus: paid ? "PAID" : "FAILED" },
+      });
+      if (!result.count) return false;
       for (const item of order.items) {
         await lockVariant(tx, item.variantId);
-        await tx.inventory.update({
-          where: { variantId: item.variantId },
-          data: { stockQuantity: { increment: item.quantity } },
-        });
+        await tx.inventory.update({ where: { variantId: item.variantId }, data: { stockQuantity: { increment: item.quantity } } });
       }
-
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: "CANCELLED",
-          paymentStatus: order.paymentStatus === "PAID" ? "REFUNDED" : "FAILED",
-        },
-      });
+      if (paid) await tx.refund.create({ data: { orderId: order.id, razorpayRefundId: refundId, amount: order.total, status: "PENDING", reason: "Customer order cancellation" } });
+      return true;
     });
-
-    // Attempt PhonePe refund if order was paid.
-    // order.orderNumber = merchantTransactionId, order.paymentId = PhonePe transactionId.
-    if (order.paymentStatus === "PAID" && order.paymentId) {
+    if (!claimed) return { ok: false, message: "Order status changed. Refresh and try again." };
+    if (paid && order.paymentId) {
       try {
         const { PhonePeProvider } = await import("@/lib/phonepe");
-        const phonePeProvider = new PhonePeProvider();
-        const refundResult = await phonePeProvider.refundPayment(
-          order.orderNumber,
-          order.paymentId,
-          Number(order.total)
-        );
-        await prisma.refund.create({
-          data: {
-            orderId: order.id,
-            razorpayRefundId: refundResult.id, // column reused for PhonePe refund txnId
-            amount: refundResult.amount,
-            status: refundResult.status,
-            reason: "Customer order cancellation",
-          },
-        });
+        const refund = await new PhonePeProvider().refundPayment(order.orderNumber, order.paymentId, Number(order.total), refundId);
+        await prisma.refund.update({ where: { razorpayRefundId: refundId }, data: { status: refund.status === "PAYMENT_SUCCESS" ? "PENDING_VERIFICATION" : refund.status } });
       } catch (err) {
-        console.error("Automated PhonePe refund error on cancellation:", err);
+        console.error("Refund requires reconciliation:", err);
+        await prisma.refund.update({ where: { razorpayRefundId: refundId }, data: { status: "REVIEW_REQUIRED" } });
       }
     }
-
     revalidateAdmin();
-    return { ok: true, message: "Order cancelled and refund initiated." };
+    return { ok: true, message: paid ? "Order cancelled. Refund pending verification." : "Order cancelled." };
   }
 
   return { ok: false, message: "Orders in PACKED, SHIPPED or DELIVERED status cannot be cancelled directly." };
