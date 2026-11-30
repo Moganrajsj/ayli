@@ -445,16 +445,17 @@ export async function verifyAndConfirmOrder(
     "txnId" in input ? (order.paymentOrderId ?? input.txnId) : input.paymentId;
 
   if (!signatureValid) {
-    await markOrderFailed(order.id);
-    return { ok: false, message: "Payment verification failed. Nothing was charged." };
+    return { ok: false, message: "Payment is not confirmed yet. Check your order status before retrying." };
   }
 
   try {
     await prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({ where: { id: order!.id, status: "PENDING" }, data: { status: "CONFIRMED", paymentStatus: "PAID", paymentId: resolvedPaymentId } });
+      if (claimed.count !== 1) throw new Error("ORDER_STATE_CHANGED");
       for (const item of order!.items) {
         await lockVariant(tx, item.variantId);
-        const available = await availableInTx(tx, item.variantId);
-        if (available < item.quantity) {
+        const inv = await tx.inventory.findUnique({ where: { variantId: item.variantId }, select: { stockQuantity: true, reservedQuantity: true } });
+        if (!inv || inv.stockQuantity < item.quantity || inv.reservedQuantity < item.quantity) {
           throw new Error("OOS");
         }
       }
@@ -487,11 +488,9 @@ export async function verifyAndConfirmOrder(
       });
     });
   } catch {
-    await markOrderFailed(order.id);
-    return {
-      ok: false,
-      message: "Some items went out of stock before payment. Nothing was charged.",
-    };
+    const latest = await prisma.order.findUnique({ where: { id: order.id }, select: { status: true, paymentStatus: true } });
+    if (latest?.paymentStatus === "PAID") return { ok: true, orderNumber: order.orderNumber };
+    return { ok: false, message: "Payment reconciliation required. Please contact support before retrying." };
   }
 
   // Send order confirmation emails (fire-and-forget)
