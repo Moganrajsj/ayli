@@ -23,6 +23,7 @@ export interface VerifyPaymentParams {
   orderId: string;
   paymentId: string;
   signature: string;
+  expectedAmount?: number; // rupees
 }
 
 export interface PaymentProvider {
