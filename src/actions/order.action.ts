@@ -380,6 +380,7 @@ export async function verifyAndConfirmOrder(
     orderNumber: string;
     status: string;
     paymentOrderId: string | null;
+    total: Prisma.Decimal;
     items: { variantId: string; quantity: number }[];
   } | null;
 
@@ -392,6 +393,7 @@ export async function verifyAndConfirmOrder(
         orderNumber: true,
         status: true,
         paymentOrderId: true,
+        total: true,
         items: { select: { variantId: true, quantity: true } },
       },
     });
@@ -403,6 +405,7 @@ export async function verifyAndConfirmOrder(
         orderNumber: true,
         status: true,
         paymentOrderId: true,
+        total: true,
         items: { select: { variantId: true, quantity: true } },
       },
     });
@@ -426,6 +429,7 @@ export async function verifyAndConfirmOrder(
       order.paymentOrderId != null &&
       (await paymentProvider.verifyPayment({
         orderId: order.paymentOrderId,
+        expectedAmount: Number(order.total),
         paymentId: "",   // not used by PhonePeProvider.verifyPayment
         signature: "",   // not used by PhonePeProvider.verifyPayment
       }));
@@ -434,6 +438,7 @@ export async function verifyAndConfirmOrder(
       order.paymentOrderId != null &&
       (await paymentProvider.verifyPayment({
         orderId: order.paymentOrderId,
+        expectedAmount: Number(order.total),
         paymentId: input.paymentId,
         signature: input.signature,
       }));
