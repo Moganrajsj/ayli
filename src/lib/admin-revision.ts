@@ -1,6 +1,4 @@
 import { unstable_cache, revalidateTag } from "next/cache";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { prisma } from "@/lib/prisma";
 
 // Shared cache tag for the admin "revision" fingerprint. Any admin-visible
@@ -26,17 +24,9 @@ function latest(dates: Array<Date | null | undefined>): Date | null {
   );
 }
 
-// The homepage layout config is a JSON file, not a DB row, so track its
-// modification time as a best-effort change signal. If the file is unreadable
-// (e.g. a read-only serverless filesystem) this harmlessly returns "0".
 async function homepageConfigSignal(): Promise<string> {
-  try {
-    const file = path.join(process.cwd(), "src", "config", "homepage-sections.json");
-    const stat = await fs.stat(file);
-    return String(stat.mtimeMs);
-  } catch {
-    return "0";
-  }
+  const row = await prisma.storeSetting.findUnique({ where: { key: "homepage" }, select: { updatedAt: true } });
+  return row?.updatedAt.toISOString() ?? "0";
 }
 
 async function computeAdminRevision(): Promise<AdminRevision> {
