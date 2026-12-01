@@ -5,7 +5,7 @@
 // API reference: https://developer.phonepe.com/v1/reference
 // X-VERIFY formula: SHA256(base64Payload + apiEndpoint + SALT_KEY) + "###" + SALT_INDEX
 
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type {
   CreateOrderParams,
   PaymentOrder,
@@ -129,8 +129,8 @@ export class PhonePeProvider implements PaymentProvider {
 
     if (!res.ok) return false;
 
-    const data = (await res.json()) as { code?: string };
-    return data?.code === "PAYMENT_SUCCESS";
+    const data = (await res.json()) as { code?: string; data?: { merchantTransactionId?: string; merchantId?: string; amount?: number } };
+    return data?.code === "PAYMENT_SUCCESS" && data.data?.merchantTransactionId === params.orderId && data.data?.merchantId === MERCHANT_ID && params.expectedAmount != null && data.data?.amount === Math.round(params.expectedAmount * 100);
   }
 
   /**
@@ -142,13 +142,14 @@ export class PhonePeProvider implements PaymentProvider {
   async refundPayment(
     merchantTransactionId: string,
     originalTransactionId: string,
-    amountInRupees: number
+    amountInRupees: number,
+    refundId?: string
   ): Promise<{ id: string; amount: number; status: string }> {
     if (!MERCHANT_ID || !SALT_KEY) {
       throw new Error("PhonePe credentials are not configured.");
     }
 
-    const refundTxnId = `REF-${merchantTransactionId}-${Date.now()}`;
+    const refundTxnId = refundId ?? "REF-" + createHash("sha256").update(merchantTransactionId).digest("hex").slice(0,30);
 
     const payload = {
       merchantId: MERCHANT_ID,
@@ -198,5 +199,6 @@ export function verifyPhonePeWebhookSignature(
     .update(base64Payload + SALT_KEY)
     .digest("hex");
   const expected = `${hash}###${SALT_INDEX}`;
-  return expected === receivedChecksum;
+  const a = Buffer.from(expected), b = Buffer.from(receivedChecksum);
+  return a.length === b.length && timingSafeEqual(a,b);
 }

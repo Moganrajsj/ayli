@@ -72,6 +72,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           user.role = dbUser.role;
         } catch (error) {
           console.error("Auth: Google sign-in user upsert error:", error);
+          return false;
         }
       }
       return true;

@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   // Verify secret authorization header for cron job if configured
   const authHeader = request.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
@@ -29,6 +29,11 @@ export async function GET(request: NextRequest) {
   for (const order of staleOrders) {
     try {
       await prisma.$transaction(async (tx) => {
+        const claimed = await tx.order.updateMany({
+          where: { id: order.id, status: "PENDING", paymentStatus: "PENDING" },
+          data: { status: "CANCELLED", paymentStatus: "FAILED" },
+        });
+        if (claimed.count !== 1) return;
         for (const item of order.items) {
           const inv = await tx.inventory.findUnique({
             where: { variantId: item.variantId },

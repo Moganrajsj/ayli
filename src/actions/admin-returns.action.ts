@@ -95,70 +95,25 @@ export async function processReturnRefundAction(
     return { ok: true, message: "This return has already been refunded." };
   }
 
-  // Calculate refund amount based on returned items
-  const refundAmount = returnReq.items.reduce(
-    (sum, item) => sum + Number(item.orderItem.price) * item.quantity,
-    0
-  );
-
-  let razorpayRefundId: string | null = null;
-  let refundStatus = "PROCESSED";
-
-  // Trigger automated PhonePe refund if payment was captured.
-  // order.orderNumber = merchantTransactionId used at payment time.
-  if (returnReq.order.paymentId && returnReq.order.paymentStatus === "PAID") {
-    try {
-      const { PhonePeProvider } = await import("@/lib/phonepe");
-      const phonePeProvider = new PhonePeProvider();
-      const result = await phonePeProvider.refundPayment(
-        returnReq.order.orderNumber,  // merchantTransactionId
-        returnReq.order.paymentId!,   // originalTransactionId (PhonePe's txn ID)
-        refundAmount
-      );
-      razorpayRefundId = result.id;
-      refundStatus = result.status;
-    } catch (err) {
-      console.error("PhonePe refund error:", err);
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : "PhonePe refund processing failed.",
-      };
-    }
+  if (returnReq.status !== "RECEIVED") return { ok:false, message:"Receive the returned items before refunding." };
+  if (returnReq.order.paymentStatus !== "PAID" || !returnReq.order.paymentId) return {ok:false,message:"Verify payment and arrange a manual refund before proceeding."};
+  const refundAmount = Math.min(Number(returnReq.order.total), returnReq.items.reduce((sum,item)=>sum+Number(item.orderItem.price)*item.quantity,0));
+  if (refundAmount <= 0) return {ok:false,message:"Invalid refund amount."};
+  const refundId = "REF-R-" + returnReq.id.slice(0,30);
+  const existing = await prisma.refund.findUnique({where:{razorpayRefundId:refundId}});
+  if (existing) return {ok:false,message:"Refund already recorded. Reconcile its status before retrying."};
+  try {
+    await prisma.refund.create({data:{orderId:returnReq.orderId,returnRequestId:returnReq.id,razorpayRefundId:refundId,amount:refundAmount,status:"PENDING",reason:returnReq.reason}});
+  } catch {
+    return {ok:false,message:"Could not create refund intent. Check existing refund records."};
   }
-
-  await prisma.$transaction(async (tx) => {
-    // 1. Restore stock for returned items
-    for (const item of returnReq.items) {
-      await tx.inventory.update({
-        where: { variantId: item.orderItem.variantId },
-        data: { stockQuantity: { increment: item.quantity } },
-      });
-    }
-
-    // 2. Create Refund record
-    await tx.refund.create({
-      data: {
-        orderId: returnReq.orderId,
-        returnRequestId: returnReq.id,
-        razorpayRefundId,
-        amount: refundAmount,
-        status: refundStatus,
-        reason: returnReq.reason,
-      },
-    });
-
-    // 3. Mark ReturnRequest & Order as REFUNDED / RETURNED
-    await tx.returnRequest.update({
-      where: { id: returnReq.id },
-      data: { status: "REFUNDED" },
-    });
-
-    await tx.order.update({
-      where: { id: returnReq.orderId },
-      data: { status: "RETURNED", paymentStatus: "REFUNDED" },
-    });
-  });
-
+  try {
+    const {PhonePeProvider} = await import("@/lib/phonepe");
+    const result = await new PhonePeProvider().refundPayment(returnReq.order.orderNumber,returnReq.order.paymentId,refundAmount,refundId);
+    await prisma.refund.update({where:{razorpayRefundId:refundId},data:{status:result.status === "PAYMENT_SUCCESS" ? "PENDING_VERIFICATION" : result.status}});
+  } catch {
+    await prisma.refund.update({where:{razorpayRefundId:refundId},data:{status:"REVIEW_REQUIRED"}});
+  }
   revalidateAdmin();
-  return { ok: true, message: "Return processed, stock restored, and refund executed." };
+  return {ok:true,message:"Refund recorded. Verify settlement with PhonePe before marking refunded."};
 }

@@ -431,3 +431,8 @@ model WebhookLog {
   status    String   @default("PROCESSED")
   createdAt DateTime @default(now())
 }
+model StoreSetting {
+  key String @id
+  value Json
+  updatedAt DateTime @updatedAt
+}
